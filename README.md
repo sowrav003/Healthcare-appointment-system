@@ -138,7 +138,7 @@ erDiagram
 - **Frontend**: Vercel (`NEXT_PUBLIC_API_URL` pointing to deployed backend `/api`)
 
 ### Live URLs
-- Frontend: `https://healthcare-appointment-system-topaz.vercel.app`
+- Frontend: `https://carequeue.sowrav.dev`
 - Backend API: `https://healthcare-appointment-system-d9pt.onrender.com/api`
 - Swagger Docs: `https://healthcare-appointment-system-d9pt.onrender.com/api/docs`
 
