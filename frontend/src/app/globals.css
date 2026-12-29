@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    background-color: #FAF8F5;
+    color: #0F172A;
+    font-family: Inter, "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+  }
+}

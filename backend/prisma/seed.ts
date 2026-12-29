@@ -1,0 +1,245 @@
+import 'dotenv/config';
+import { PrismaClient, Role, AppointmentStatus } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+
+const prisma = new PrismaClient();
+
+function getDhakaDateString(offsetDays = 0): string {
+  const now = new Date();
+  const dhakaOffsetMs = 6 * 60 * 60 * 1000;
+  const dhakaTime = new Date(now.getTime() + dhakaOffsetMs + offsetDays * 24 * 60 * 60 * 1000);
+  return dhakaTime.toISOString().slice(0, 10);
+}
+
+async function main() {
+  const passwordHash = await bcrypt.hash('Demo@1234', 10);
+
+  // 1. Admin
+  await prisma.user.upsert({
+    where: { email: 'admin@hos.demo' },
+    update: {},
+    create: {
+      email: 'admin@hos.demo',
+      passwordHash,
+      fullName: 'System Admin',
+      phone: '01700000001',
+      role: Role.ADMIN,
+      branch: 'Main Branch',
+    },
+  });
+
+  // 2. Receptionist
+  await prisma.user.upsert({
+    where: { email: 'receptionist@hos.demo' },
+    update: {},
+    create: {
+      email: 'receptionist@hos.demo',
+      passwordHash,
+      fullName: 'Nusrat Jahan (Receptionist)',
+      phone: '01700000002',
+      role: Role.RECEPTIONIST,
+      branch: 'Main Branch',
+    },
+  });
+
+  // 3. Patients
+  const patient1 = await prisma.user.upsert({
+    where: { email: 'patient@hos.demo' },
+    update: {},
+    create: {
+      email: 'patient@hos.demo',
+      passwordHash,
+      fullName: 'Rahim Uddin',
+      phone: '01700000003',
+      role: Role.PATIENT,
+      branch: 'Main Branch',
+    },
+  });
+
+  const patient2 = await prisma.user.upsert({
+    where: { email: 'patient2@hos.demo' },
+    update: {},
+    create: {
+      email: 'patient2@hos.demo',
+      passwordHash,
+      fullName: 'Karim Ahmed',
+      phone: '01700000004',
+      role: Role.PATIENT,
+      branch: 'Main Branch',
+    },
+  });
+
+  const patient3 = await prisma.user.upsert({
+    where: { email: 'patient3@hos.demo' },
+    update: {},
+    create: {
+      email: 'patient3@hos.demo',
+      passwordHash,
+      fullName: 'Fatema Begum',
+      phone: '01700000005',
+      role: Role.PATIENT,
+      branch: 'Main Branch',
+    },
+  });
+
+  // 4. Doctors
+  const doctorsData = [
+    {
+      email: 'doctor@hos.demo',
+      fullName: 'Dr. Mahmudul Hasan',
+      phone: '01700000010',
+      specialty: 'Cardiology',
+      avgConsultMinutes: 15,
+    },
+    {
+      email: 'doctor2@hos.demo',
+      fullName: 'Dr. Farhana Rahman',
+      phone: '01700000011',
+      specialty: 'Internal Medicine',
+      avgConsultMinutes: 10,
+    },
+    {
+      email: 'doctor3@hos.demo',
+      fullName: 'Dr. Tariqul Islam',
+      phone: '01700000012',
+      specialty: 'Pediatrics',
+      avgConsultMinutes: 15,
+    },
+  ];
+
+  const doctorProfiles = [];
+
+  for (const doc of doctorsData) {
+    const user = await prisma.user.upsert({
+      where: { email: doc.email },
+      update: {},
+      create: {
+        email: doc.email,
+        passwordHash,
+        fullName: doc.fullName,
+        phone: doc.phone,
+        role: Role.DOCTOR,
+        branch: 'Main Branch',
+      },
+    });
+
+    const profile = await prisma.doctorProfile.upsert({
+      where: { userId: user.id },
+      update: {},
+      create: {
+        userId: user.id,
+        specialty: doc.specialty,
+        avgConsultMinutes: doc.avgConsultMinutes,
+        branch: 'Main Branch',
+        isActive: true,
+      },
+    });
+
+    doctorProfiles.push(profile);
+  }
+
+  // 5. Clean up any past-dated BOOKED appointments and seed sessions for today + next 2 days
+  const today = getDhakaDateString(0);
+  await prisma.appointment.deleteMany({
+    where: {
+      appointmentDate: { lt: today },
+      status: AppointmentStatus.BOOKED,
+    },
+  });
+
+  let firstDoctorTodaySessionId: string | null = null;
+
+  for (const profile of doctorProfiles) {
+    for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
+      const sessionDate = getDhakaDateString(dayOffset);
+      const existing = await prisma.scheduleSession.findFirst({
+        where: {
+          doctorId: profile.id,
+          sessionDate,
+          startTime: '09:00',
+        },
+      });
+
+      const session =
+        existing ??
+        (await prisma.scheduleSession.create({
+          data: {
+            doctorId: profile.id,
+            sessionDate,
+            startTime: '09:00',
+            endTime: '21:00',
+            slotDurationMinutes: profile.avgConsultMinutes,
+            status: 'ACTIVE',
+          },
+        }));
+
+      if (profile.id === doctorProfiles[0].id && sessionDate === today) {
+        firstDoctorTodaySessionId = session.id;
+      }
+    }
+  }
+
+  // 6. Seed a few appointments for today for Dr. Mahmudul Hasan so queue is visible immediately
+  if (firstDoctorTodaySessionId) {
+    const docId = doctorProfiles[0].id;
+    const existingCount = await prisma.appointment.count({
+      where: { doctorId: docId, appointmentDate: today },
+    });
+
+    if (existingCount === 0) {
+      await prisma.$transaction(async (tx) => {
+        await tx.dailyDoctorCounter.upsert({
+          where: { doctorId_appointmentDate: { doctorId: docId, appointmentDate: today } },
+          update: { lastSerial: 3 },
+          create: { doctorId: docId, appointmentDate: today, lastSerial: 3 },
+        });
+
+        await tx.appointment.createMany({
+          data: [
+            {
+              patientId: patient2.id,
+              doctorId: docId,
+              scheduleSessionId: firstDoctorTodaySessionId!,
+              appointmentDate: today,
+              startTime: '09:00',
+              endTime: '09:15',
+              serialNumber: 1,
+              status: AppointmentStatus.IN_CONSULTATION,
+            },
+            {
+              patientId: patient3.id,
+              doctorId: docId,
+              scheduleSessionId: firstDoctorTodaySessionId!,
+              appointmentDate: today,
+              startTime: '09:15',
+              endTime: '09:30',
+              serialNumber: 2,
+              status: AppointmentStatus.CHECKED_IN,
+            },
+            {
+              patientId: patient1.id,
+              doctorId: docId,
+              scheduleSessionId: firstDoctorTodaySessionId!,
+              appointmentDate: today,
+              startTime: '09:30',
+              endTime: '09:45',
+              serialNumber: 3,
+              status: AppointmentStatus.BOOKED,
+            },
+          ],
+        });
+      });
+    }
+  }
+
+  console.log('Seed completed successfully.');
+}
+
+main()
+  .catch((e) => {
+    console.error('Seed failed:', e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

@@ -1,0 +1,149 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PATIENT
+  RECEPTIONIST
+  DOCTOR
+  ADMIN
+}
+
+enum ScheduleStatus {
+  ACTIVE
+  CANCELLED
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULE_REQUIRED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  role         Role     @default(PATIENT)
+  branch       String   @default("Main Branch")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  doctorProfile DoctorProfile?
+  appointments  Appointment[]  @relation("PatientAppointments")
+  notifications Notification[]
+  auditLogs     AuditLog[]
+}
+
+model DoctorProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  specialty         String
+  avgConsultMinutes Int      @default(15)
+  branch            String   @default("Main Branch")
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduleSessions ScheduleSession[]
+  appointments     Appointment[]
+  dailyCounters    DailyDoctorCounter[]
+}
+
+model ScheduleSession {
+  id                  String         @id @default(cuid())
+  doctorId            String
+  sessionDate         String         // YYYY-MM-DD in Asia/Dhaka
+  startTime           String         // HH:mm in Asia/Dhaka
+  endTime             String         // HH:mm in Asia/Dhaka
+  slotDurationMinutes Int            @default(15)
+  status              ScheduleStatus @default(ACTIVE)
+  cancelReason        String?
+  version             Int            @default(1)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  doctor       DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@index([doctorId, sessionDate, status])
+}
+
+model Appointment {
+  id                String            @id @default(cuid())
+  patientId         String
+  doctorId          String
+  scheduleSessionId String
+  appointmentDate   String            // YYYY-MM-DD in Asia/Dhaka
+  startTime         String            // HH:mm in Asia/Dhaka
+  endTime           String            // HH:mm in Asia/Dhaka
+  serialNumber      Int
+  status            AppointmentStatus @default(BOOKED)
+  idempotencyKey    String?
+  notes             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  patient         User            @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor          DoctorProfile   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  scheduleSession ScheduleSession @relation(fields: [scheduleSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, appointmentDate, serialNumber])
+  @@unique([patientId, idempotencyKey])
+  @@index([doctorId, appointmentDate, status])
+  @@index([patientId, appointmentDate])
+}
+
+model DailyDoctorCounter {
+  id              String   @id @default(cuid())
+  doctorId        String
+  appointmentDate String   // YYYY-MM-DD in Asia/Dhaka
+  lastSerial      Int      @default(0)
+  updatedAt       DateTime @updatedAt
+
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, appointmentDate])
+}
+
+model Notification {
+  id              String   @id @default(cuid())
+  userId          String
+  title           String
+  message         String
+  type            String   @default("SCHEDULE_CHANGE")
+  isRead          Boolean  @default(false)
+  relatedEntityId String?
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
