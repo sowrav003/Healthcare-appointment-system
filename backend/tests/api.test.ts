@@ -259,7 +259,89 @@ describe('CareQueue Session-Token Model - Integration & Concurrency Tests', () =
     expect(invalidRes.body.code).toBe('INVALID_STATUS_TRANSITION');
   });
 
-  it('9. Cancelling a doctor schedule creates notifications for every affected patient', async () => {
+  it('9. A doctor cannot access another doctor queue or appointments (403)', async () => {
+    const otherDoctorToken = await loginAs('doctor2@hos.demo');
+    const otherMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${otherDoctorToken}`);
+    expect(otherMe.status).toBe(200);
+    const otherDoctorId = otherMe.body.user.doctorProfile.id;
+    expect(otherDoctorId).not.toBe(testDoctorId);
+
+    const otherQueue = await request(app)
+      .get(`/api/queue/today?doctorId=${testDoctorId}`)
+      .set('Authorization', `Bearer ${otherDoctorToken}`);
+    expect(otherQueue.status).toBe(403);
+
+    const ownQueue = await request(app)
+      .get(`/api/queue/today?doctorId=${otherDoctorId}`)
+      .set('Authorization', `Bearer ${otherDoctorToken}`);
+    expect(ownQueue.status).toBe(200);
+
+    const myRes = await request(app)
+      .get('/api/appointments/my')
+      .set('Authorization', `Bearer ${patient1Token}`);
+    const p1Appt = myRes.body.appointments.find(
+      (a: { scheduleSessionId: string; status: string }) =>
+        a.scheduleSessionId === futureSessionId &&
+        a.status === AppointmentStatus.BOOKED
+    );
+    expect(p1Appt).toBeDefined();
+
+    const queueStatusRes = await request(app)
+      .get(`/api/appointments/${p1Appt.id}/queue-status`)
+      .set('Authorization', `Bearer ${otherDoctorToken}`);
+    expect(queueStatusRes.status).toBe(403);
+
+    const patchRes = await request(app)
+      .patch(`/api/queue/${p1Appt.id}/status`)
+      .set('Authorization', `Bearer ${otherDoctorToken}`)
+      .send({ status: AppointmentStatus.CHECKED_IN });
+    expect(patchRes.status).toBe(403);
+  });
+
+  it('10. Demo accounts are rejected (403) when DEMO_LOGIN_ENABLED is not true', async () => {
+    const previous = process.env.DEMO_LOGIN_ENABLED;
+    process.env.DEMO_LOGIN_ENABLED = 'false';
+    try {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'patient@hos.demo', password: 'Demo@1234' });
+      expect(res.status).toBe(403);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.DEMO_LOGIN_ENABLED;
+      } else {
+        process.env.DEMO_LOGIN_ENABLED = previous;
+      }
+    }
+  });
+
+  it('11. Normal registered users can log in when demo login is disabled', async () => {
+    const email = `normal-${Date.now()}@example.com`;
+    const reg = await request(app).post('/api/auth/register').send({
+      email,
+      password: 'Test@1234',
+      fullName: 'Normal User',
+    });
+    expect(reg.status).toBe(201);
+
+    const previous = process.env.DEMO_LOGIN_ENABLED;
+    delete process.env.DEMO_LOGIN_ENABLED;
+    try {
+      const login = await request(app)
+        .post('/api/auth/login')
+        .send({ email, password: 'Test@1234' });
+      expect(login.status).toBe(200);
+    } finally {
+      if (previous !== undefined) {
+        process.env.DEMO_LOGIN_ENABLED = previous;
+      }
+      await prisma.user.deleteMany({ where: { email } });
+    }
+  });
+
+  it('12. Cancelling a doctor schedule creates notifications for every affected patient', async () => {
     const cancelSchedRes = await request(app)
       .post(`/api/schedules/${futureSessionId}/cancel`)
       .set('Authorization', `Bearer ${doctorToken}`)

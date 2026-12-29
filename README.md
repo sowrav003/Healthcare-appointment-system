@@ -115,7 +115,6 @@ erDiagram
     User ||--o{ AuditLog : performs
     DoctorProfile ||--o{ ScheduleSession : has
     DoctorProfile ||--o{ Appointment : attends
-    DoctorProfile ||--o{ DailyDoctorCounter : tracks
     ScheduleSession ||--o{ Appointment : contains
 ```
 

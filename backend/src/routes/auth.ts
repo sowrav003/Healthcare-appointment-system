@@ -4,7 +4,12 @@ import { z } from 'zod';
 import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { authenticate, signToken } from '../middleware/auth';
-import { BadRequestError, ConflictError, UnauthorizedError } from '../utils/errors';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  UnauthorizedError,
+} from '../utils/errors';
 
 const router = Router();
 
@@ -102,6 +107,10 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
   try {
     const data = loginSchema.parse(req.body);
     const email = data.email.toLowerCase().trim();
+
+    if (email.endsWith('@hos.demo') && process.env.DEMO_LOGIN_ENABLED !== 'true') {
+      throw new ForbiddenError('Demo login is disabled.');
+    }
 
     const user = await prisma.user.findUnique({
       where: { email },

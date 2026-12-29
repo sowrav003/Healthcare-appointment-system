@@ -4,7 +4,7 @@ import { AppointmentStatus, Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { getDhakaToday } from '../utils/date';
-import { NotFoundError } from '../utils/errors';
+import { ForbiddenError, NotFoundError } from '../utils/errors';
 import { assertValidStatusTransition } from '../services/queueService';
 
 const router = Router();
@@ -37,12 +37,18 @@ router.get(
       const today = getDhakaToday();
       let doctorId = req.query.doctorId as string | undefined;
 
-      if (req.user!.role === Role.DOCTOR && !doctorId) {
+      if (req.user!.role === Role.DOCTOR) {
         const doc = await prisma.doctorProfile.findUnique({
           where: { userId: req.user!.userId },
           select: { id: true },
         });
-        doctorId = doc?.id;
+        if (!doc) {
+          throw new ForbiddenError('Doctor profile not found');
+        }
+        if (doctorId && doctorId !== doc.id) {
+          throw new ForbiddenError('Doctors can only view their own queue');
+        }
+        doctorId = doc.id;
       }
 
       const appointments = await prisma.appointment.findMany({
@@ -125,6 +131,18 @@ router.patch(
 
       if (!appointment) {
         throw new NotFoundError('Appointment not found');
+      }
+
+      if (req.user!.role === Role.DOCTOR) {
+        const doc = await prisma.doctorProfile.findUnique({
+          where: { userId: req.user!.userId },
+          select: { id: true },
+        });
+        if (!doc || appointment.doctorId !== doc.id) {
+          throw new ForbiddenError(
+            'Doctors can only update appointments in their own queue'
+          );
+        }
       }
 
       assertValidStatusTransition(appointment.status, nextStatus);

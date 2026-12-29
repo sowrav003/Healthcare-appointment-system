@@ -279,11 +279,23 @@ router.get(
       const id = String(req.params.id);
       const appointment = await prisma.appointment.findUnique({
         where: { id },
-        select: { id: true, patientId: true },
+        select: { id: true, patientId: true, doctorId: true },
       });
 
       if (!appointment) {
         throw new NotFoundError('Appointment not found');
+      }
+
+      if (req.user!.role === Role.DOCTOR) {
+        const doc = await prisma.doctorProfile.findUnique({
+          where: { userId: req.user!.userId },
+          select: { id: true },
+        });
+        if (!doc || appointment.doctorId !== doc.id) {
+          throw new ForbiddenError(
+            'Doctors can only view queue status for their own appointments'
+          );
+        }
       }
 
       if (
