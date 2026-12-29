@@ -5,7 +5,7 @@ A full-stack healthcare appointment booking and live queue management system bui
 ## 1. Problems Solved & Scope
 
 ### Problems Solved
-1. **Double Booking Prevention**: Enforced at the PostgreSQL level with a partial unique index (`uq_active_appointment_slot`) on active appointments (`BOOKED`, `CHECKED_IN`, `IN_CONSULTATION`), inside a Prisma `$transaction`. Concurrent requests for the same slot result in one `201 Created` and one `409 Conflict`.
+1. **Double Booking Prevention**: Enforced in PostgreSQL via migration `0002`, which creates the partial unique index `uq_active_patient_session` on `(patientId, scheduleSessionId)` for active appointments (`BOOKED`, `CHECKED_IN`, `IN_CONSULTATION`), allowing one active booking per patient per session. Session capacity is enforced by an atomic conditional counter update on `ScheduleSession.lastSerial` inside the booking transaction, returning `409 Conflict` once the session is full.
 2. **Live Serial Visibility**: Patients see their immutable serial number, patients ahead of them, currently serving serial, next checked-in serial, and estimated waiting time (polled every 5 seconds).
 3. **Atomic Doctor Schedule Changes**: When a doctor edits or cancels a schedule session, all affected `BOOKED` appointments are atomically marked `RESCHEDULE_REQUIRED`, and one in-app `Notification` per affected patient + an `AuditLog` entry are created in the same database transaction.
 
@@ -28,8 +28,8 @@ Diagnostic reports, laboratory workflows, billing, payments, refunds, inventory,
 
 ```bash
 # 1. Clone repository
-git clone <repo-url>
-cd hos
+git clone https://github.com/sowrav003/Healthcare-appointment-system.git
+cd Healthcare-appointment-system
 
 # 2. Backend setup
 cd backend
@@ -81,6 +81,7 @@ npm run prisma:seed
 |------|-------|
 | Patient | `patient@hos.demo` |
 | Patient 2 | `patient2@hos.demo` |
+| Patient 3 | `patient3@hos.demo` |
 | Receptionist | `receptionist@hos.demo` |
 | Doctor | `doctor@hos.demo` |
 | Admin | `admin@hos.demo` |
@@ -94,7 +95,7 @@ Run from `backend/` (requires a running PostgreSQL database configured in `.env`
 npm test
 ```
 
-Tests cover concurrent double-booking (`201` + `409`), `Idempotency-Key` replay, concurrent cancel-and-rebook, queue calculation, atomic schedule cancellation notifications, RBAC (`403`), and invalid status transitions (`400`).
+Tests cover serial race (concurrent bookings in the same session get distinct serials), duplicate booking by the same patient in a session (`409`), booking a full session (`409`), booking a past session (`400`), queue math (patients ahead and estimated wait), RBAC (`403`), invalid status transitions (`400`), and schedule-cancel notifications.
 
 ---
 
@@ -122,8 +123,9 @@ erDiagram
 
 ## 9. Key Engineering Decisions
 
-- **Double-Booking Prevention**: PostgreSQL partial unique index `WHERE status IN ('BOOKED', 'CHECKED_IN', 'IN_CONSULTATION')` guarantees race safety at the DB layer while allowing cancelled slots to be rebooked.
-- **Serial Generation**: Atomic PostgreSQL `INSERT ... ON CONFLICT DO UPDATE RETURNING "lastSerial"` on `DailyDoctorCounter` inside the booking transaction. Serial numbers are immutable.
+- **Booking Integrity**: Migration `0002` creates the partial unique index `uq_active_patient_session` on `(patientId, scheduleSessionId)` for active statuses, ensuring one active booking per patient per session while allowing rebooking after cancellation. Session capacity is enforced atomically by a conditional `UPDATE ... RETURNING` on `ScheduleSession.lastSerial` inside the booking transaction.
+- **Serial Generation**: Atomic conditional `UPDATE ... RETURNING` on `ScheduleSession.lastSerial` inside the booking transaction, with uniqueness guaranteed by the `(scheduleSessionId, serialNumber)` unique index. Serial numbers are immutable.
+- **JWT Trade-off**: Bearer tokens avoid cross-domain cookie issues between Vercel and Render, but are stored client-side; short expiry and no token logging limit XSS risk.
 - **Queue Calculation**: Centralized in `backend/src/services/queueService.ts` (`patientsAhead * avgConsultMinutes`). `currentServingSerial` (`IN_CONSULTATION`) and `nextEligibleSerial` (`CHECKED_IN`) are tracked separately.
 - **Schedule Change Notifications**: Executed in a single `prisma.$transaction` with optimistic concurrency (`version` field on `ScheduleSession`).
 - **Polling vs WebSockets**: 5-second polling was chosen for simplicity, reliability on serverless/free-tier hosts, and zero connection-state overhead.
@@ -141,4 +143,4 @@ erDiagram
 - Backend API: `https://healthcare-appointment-system-d9pt.onrender.com/api`
 - Swagger Docs: `https://healthcare-appointment-system-d9pt.onrender.com/api/docs`
 
-Quick Demo Access is assessment-only, controlled by `NEXT_PUBLIC_DEMO_LOGIN`, must be disabled in real production.
+Quick demo login is assessment-only, controlled by `NEXT_PUBLIC_DEMO_LOGIN`, disable in real production; demo accounts use fictional data only.
