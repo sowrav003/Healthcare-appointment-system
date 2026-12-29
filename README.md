@@ -137,6 +137,8 @@ erDiagram
 - **Frontend**: Vercel (`NEXT_PUBLIC_API_URL` pointing to deployed backend `/api`)
 
 ### Live URLs
-- Frontend: `<VERCEL_URL>`
-- Backend API: `<RENDER_OR_RAILWAY_URL>/api`
-- Swagger Docs: `<RENDER_OR_RAILWAY_URL>/api/docs`
+- Frontend: `https://healthcare-appointment-system-topaz.vercel.app`
+- Backend API: `https://healthcare-appointment-system-d9pt.onrender.com/api`
+- Swagger Docs: `https://healthcare-appointment-system-d9pt.onrender.com/api/docs`
+
+Quick Demo Access is assessment-only, controlled by `NEXT_PUBLIC_DEMO_LOGIN`, must be disabled in real production.

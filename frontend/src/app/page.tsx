@@ -137,6 +137,7 @@ export default function HomePage() {
       </section>
 
       {/* Quick Demo Role Switcher */}
+      {process.env.NEXT_PUBLIC_DEMO_LOGIN === 'true' && (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -177,6 +178,7 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+      )}
     </div>
   );
 }
