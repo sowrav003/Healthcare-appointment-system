@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import { AppointmentStatus, Prisma, Role, ScheduleStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -23,14 +24,21 @@ const VISIT_TYPES = [
   'Follow-up / Progress',
 ] as const;
 
+const PATIENT_TYPES = ['New Patient', 'Old Patient'] as const;
+
 const bookSchema = z.object({
   scheduleSessionId: z.string().min(1, 'Session is required'),
+  patientType: z.enum(PATIENT_TYPES).default('New Patient'),
   visitType: z.enum(VISIT_TYPES, {
     errorMap: () => ({
       message: 'Visit type must be New Problem, Report Discussion, or Follow-up / Progress',
     }),
   }),
   notes: z.string().max(500).optional(),
+  patientName: z.string().min(2).max(120).optional(),
+  patientPhone: z.string().max(30).optional(),
+  patientAge: z.number().int().min(0).max(130).optional(),
+  patientGender: z.string().max(20).optional(),
 });
 
 /**
@@ -126,6 +134,9 @@ router.post(
         }
 
         const serialNumber = rows[0].lastSerial;
+        const dateCompact = session.sessionDate.replace(/-/g, '');
+        const randHex = crypto.randomBytes(2).toString('hex').toUpperCase();
+        const referenceCode = `CQ-${dateCompact}-${randHex}`;
 
         const created = await tx.appointment.create({
           data: {
@@ -136,7 +147,13 @@ router.post(
             startTime: session.startTime,
             endTime: session.endTime,
             serialNumber,
+            referenceCode,
+            patientType: data.patientType,
             visitType: data.visitType,
+            patientName: data.patientName?.trim() || null,
+            patientPhone: data.patientPhone?.trim() || null,
+            patientAge: data.patientAge ?? null,
+            patientGender: data.patientGender?.trim() || null,
             status: AppointmentStatus.BOOKED,
             idempotencyKey,
             notes: data.notes?.trim() || null,

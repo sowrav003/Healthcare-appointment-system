@@ -89,6 +89,12 @@ async function main() {
       fullName: 'Dr. Mahmudul Hasan',
       phone: '01700000010',
       specialty: 'Cardiology',
+      qualifications: 'MBBS (DMC), MD (Cardiology), FCPS',
+      experienceYears: 12,
+      consultationFee: 1000,
+      chamberName: 'CareQueue Heart & Medical Center',
+      chamberAddress: 'House 18, Road 6, Dhanmondi, Dhaka',
+      about: 'Senior Cardiologist specializing in hypertension, chest pain evaluation, and preventive heart care.',
       avgConsultMinutes: 15,
     },
     {
@@ -96,6 +102,12 @@ async function main() {
       fullName: 'Dr. Farhana Rahman',
       phone: '01700000011',
       specialty: 'Internal Medicine',
+      qualifications: 'MBBS, FCPS (Medicine), MACP',
+      experienceYears: 9,
+      consultationFee: 800,
+      chamberName: 'CareQueue Heart & Medical Center',
+      chamberAddress: 'House 18, Road 6, Dhanmondi, Dhaka',
+      about: 'Internal Medicine specialist focusing on fever, diabetes, thyroid disorders, and general adult care.',
       avgConsultMinutes: 10,
     },
     {
@@ -103,6 +115,12 @@ async function main() {
       fullName: 'Dr. Tariqul Islam',
       phone: '01700000012',
       specialty: 'Pediatrics',
+      qualifications: 'MBBS, DCH, FCPS (Pediatrics)',
+      experienceYears: 7,
+      consultationFee: 700,
+      chamberName: 'CareQueue Heart & Medical Center',
+      chamberAddress: 'House 18, Road 6, Dhanmondi, Dhaka',
+      about: 'Child health specialist providing compassionate care for infants, children, and adolescents.',
       avgConsultMinutes: 15,
     },
   ];
@@ -125,10 +143,23 @@ async function main() {
 
     const profile = await prisma.doctorProfile.upsert({
       where: { userId: user.id },
-      update: {},
+      update: {
+        qualifications: doc.qualifications,
+        experienceYears: doc.experienceYears,
+        consultationFee: doc.consultationFee,
+        chamberName: doc.chamberName,
+        chamberAddress: doc.chamberAddress,
+        about: doc.about,
+      },
       create: {
         userId: user.id,
         specialty: doc.specialty,
+        qualifications: doc.qualifications,
+        experienceYears: doc.experienceYears,
+        consultationFee: doc.consultationFee,
+        chamberName: doc.chamberName,
+        chamberAddress: doc.chamberAddress,
+        about: doc.about,
         avgConsultMinutes: doc.avgConsultMinutes,
         branch: 'Main Branch',
         isActive: true,
@@ -206,6 +237,7 @@ async function main() {
           data: { lastSerial: 3 },
         });
 
+        const dateCompact = today.replace(/-/g, '');
         await tx.appointment.createMany({
           data: [
             {
@@ -216,6 +248,8 @@ async function main() {
               startTime: '09:00',
               endTime: '13:00',
               serialNumber: 1,
+              referenceCode: `CQ-${dateCompact}-0001`,
+              patientType: 'New Patient',
               visitType: 'New Problem',
               notes: 'Chest discomfort for 2 days',
               status: AppointmentStatus.IN_CONSULTATION,
@@ -228,6 +262,8 @@ async function main() {
               startTime: '09:00',
               endTime: '13:00',
               serialNumber: 2,
+              referenceCode: `CQ-${dateCompact}-0002`,
+              patientType: 'Old Patient',
               visitType: 'Report Discussion',
               notes: 'Discuss ECG & lipid profile report',
               status: AppointmentStatus.CHECKED_IN,
@@ -240,6 +276,8 @@ async function main() {
               startTime: '09:00',
               endTime: '13:00',
               serialNumber: 3,
+              referenceCode: `CQ-${dateCompact}-0003`,
+              patientType: 'Old Patient',
               visitType: 'Follow-up / Progress',
               notes: 'Blood pressure medication follow-up',
               status: AppointmentStatus.BOOKED,

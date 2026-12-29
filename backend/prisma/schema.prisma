@@ -50,6 +50,12 @@ model DoctorProfile {
   id                String   @id @default(cuid())
   userId            String   @unique
   specialty         String
+  qualifications    String   @default("MBBS, FCPS")
+  experienceYears   Int      @default(8)
+  consultationFee   Int      @default(800)
+  chamberName       String   @default("CareQueue Medical Center")
+  chamberAddress    String   @default("House 12, Road 4, Dhanmondi, Dhaka")
+  about             String   @default("Experienced specialist providing patient-centered care.")
   avgConsultMinutes Int      @default(15)
   branch            String   @default("Main Branch")
   isActive          Boolean  @default(true)
@@ -93,7 +99,13 @@ model Appointment {
   startTime         String            // HH:mm in Asia/Dhaka (session startTime)
   endTime           String            // HH:mm in Asia/Dhaka (session endTime)
   serialNumber      Int
+  referenceCode     String            @unique
+  patientType       String            @default("New Patient")
   visitType         String            @default("New Problem")
+  patientName       String?
+  patientPhone      String?
+  patientAge        Int?
+  patientGender     String?
   status            AppointmentStatus @default(BOOKED)
   idempotencyKey    String?
   notes             String?

@@ -132,6 +132,11 @@ describe('CareQueue Session-Token Model - Integration & Concurrency Tests', () =
 
     expect(res1.status).toBe(201);
     expect(res2.status).toBe(201);
+    expect(res1.body.appointment.referenceCode).toMatch(/^CQ-\d{8}-[A-F0-9]{4}$/);
+    expect(res2.body.appointment.referenceCode).toMatch(/^CQ-\d{8}-[A-F0-9]{4}$/);
+    expect(res1.body.appointment.referenceCode).not.toBe(
+      res2.body.appointment.referenceCode
+    );
     const serials = [
       res1.body.appointment.serialNumber,
       res2.body.appointment.serialNumber,
