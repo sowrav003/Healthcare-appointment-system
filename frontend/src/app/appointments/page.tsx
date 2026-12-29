@@ -11,10 +11,17 @@ interface AppointmentItem {
   startTime: string;
   endTime: string;
   serialNumber: number;
+  visitType: string;
+  notes?: string | null;
   status: string;
   doctor: {
     specialty: string;
     user: { fullName: string };
+  };
+  scheduleSession?: {
+    sessionName: string;
+    startTime: string;
+    endTime: string;
   };
   queue: {
     patientsAhead: number;
@@ -172,9 +179,20 @@ export default function MyAppointmentsPage() {
                           {appt.doctor.user.fullName}
                         </h2>
                         <p className="text-sm text-slate-600">
-                          {appt.doctor.specialty} • {appt.appointmentDate} ({appt.startTime} –{' '}
-                          {appt.endTime})
+                          {appt.doctor.specialty} • {appt.appointmentDate} •{' '}
+                          {appt.scheduleSession?.sessionName || 'Session'} (
+                          {appt.startTime} – {appt.endTime})
                         </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">
+                            {appt.visitType}
+                          </span>
+                          {appt.notes && (
+                            <span className="text-slate-600">
+                              Note: {appt.notes}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {canCancel && (

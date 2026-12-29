@@ -75,10 +75,9 @@ export async function getAppointmentQueueStatus(
     throw new NotFoundError('Appointment not found');
   }
 
-  const dayAppointments = await prisma.appointment.findMany({
+  const sessionAppointments = await prisma.appointment.findMany({
     where: {
-      doctorId: appointment.doctorId,
-      appointmentDate: appointment.appointmentDate,
+      scheduleSessionId: appointment.scheduleSessionId,
     },
     select: {
       serialNumber: true,
@@ -87,16 +86,16 @@ export async function getAppointmentQueueStatus(
     orderBy: { serialNumber: 'asc' },
   });
 
-  const currentServing = dayAppointments.find(
+  const currentServing = sessionAppointments.find(
     (a) => a.status === AppointmentStatus.IN_CONSULTATION
   );
-  const nextEligible = dayAppointments.find(
+  const nextEligible = sessionAppointments.find(
     (a) => a.status === AppointmentStatus.CHECKED_IN
   );
 
   const isActive = ACTIVE_QUEUE_STATUSES.includes(appointment.status);
   const patientsAhead = isActive
-    ? dayAppointments.filter(
+    ? sessionAppointments.filter(
         (a) =>
           a.serialNumber < appointment.serialNumber &&
           ACTIVE_QUEUE_STATUSES.includes(a.status)

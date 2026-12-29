@@ -16,9 +16,11 @@ const router = Router();
 const createScheduleSchema = z.object({
   doctorId: z.string().optional(),
   sessionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  sessionName: z.string().min(2).max(40).default('Morning'),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
   endTime: z.string().regex(/^\d{2}:\d{2}$/),
   slotDurationMinutes: z.number().int().min(5).max(120).default(15),
+  capacity: z.number().int().min(1).max(200).default(30),
 });
 
 const updateScheduleSchema = z.object({
@@ -145,9 +147,11 @@ router.post(
           data: {
             doctorId: doctorId!,
             sessionDate: data.sessionDate,
+            sessionName: data.sessionName,
             startTime: data.startTime,
             endTime: data.endTime,
             slotDurationMinutes: data.slotDurationMinutes,
+            capacity: data.capacity,
             status: ScheduleStatus.ACTIVE,
           },
         });
@@ -287,9 +291,9 @@ router.patch(
           },
         });
 
-        const affectedAppointments = bookedAppointments.filter(
-          (appt) => !validNewSlots.has(appt.startTime)
-        );
+        const timeChanged =
+          newStart !== session.startTime || newEnd !== session.endTime;
+        const affectedAppointments = timeChanged ? bookedAppointments : [];
 
         if (affectedAppointments.length > 0) {
           await tx.appointment.updateMany({

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppointmentStatus, Prisma, Role, ScheduleStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
-import { generateSlots, isSlotInPast } from '../utils/date';
+import { isSlotInPast } from '../utils/date';
 import {
   BadRequestError,
   ConflictError,
@@ -17,10 +17,19 @@ import {
 
 const router = Router();
 
+const VISIT_TYPES = [
+  'New Problem',
+  'Report Discussion',
+  'Follow-up / Progress',
+] as const;
+
 const bookSchema = z.object({
-  doctorId: z.string().min(1),
-  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
-  startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:mm format'),
+  scheduleSessionId: z.string().min(1, 'Session is required'),
+  visitType: z.enum(VISIT_TYPES, {
+    errorMap: () => ({
+      message: 'Visit type must be New Problem, Report Discussion, or Follow-up / Progress',
+    }),
+  }),
   notes: z.string().max(500).optional(),
 });
 
@@ -29,7 +38,7 @@ const bookSchema = z.object({
  * /api/appointments:
  *   post:
  *     tags: [Appointments]
- *     summary: Book an available appointment slot
+ *     summary: Book a serial token in an active clinic session
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -42,15 +51,15 @@ const bookSchema = z.object({
  *         application/json:
  *           schema:
  *             type: object
- *             required: [doctorId, appointmentDate, startTime]
+ *             required: [scheduleSessionId, visitType]
  *             properties:
- *               doctorId: { type: string }
- *               appointmentDate: { type: string, example: "2026-12-28" }
- *               startTime: { type: string, example: "09:00" }
+ *               scheduleSessionId: { type: string }
+ *               visitType: { type: string, enum: ["New Problem", "Report Discussion", "Follow-up / Progress"] }
  *               notes: { type: string }
  *     responses:
- *       201: { description: Appointment booked }
- *       409: { description: Slot already booked }
+ *       201: { description: Serial token assigned }
+ *       400: { description: Past session or validation error }
+ *       409: { description: Session full or duplicate booking by same patient }
  */
 router.post(
   '/',
@@ -72,6 +81,9 @@ router.post(
           },
           include: {
             doctor: { include: { user: { select: { fullName: true } } } },
+            scheduleSession: {
+              select: { sessionName: true, startTime: true, endTime: true },
+            },
           },
         });
         if (existing) {
@@ -80,66 +92,51 @@ router.post(
         }
       }
 
-      if (isSlotInPast(data.appointmentDate, data.startTime)) {
-        throw new BadRequestError(
-          'Cannot book a time slot that has already passed.'
-        );
-      }
-
-      const sessions = await prisma.scheduleSession.findMany({
-        where: {
-          doctorId: data.doctorId,
-          sessionDate: data.appointmentDate,
-          status: ScheduleStatus.ACTIVE,
-        },
+      const session = await prisma.scheduleSession.findUnique({
+        where: { id: data.scheduleSessionId },
       });
 
-      let matchedSessionId: string | null = null;
-      let matchedEndTime: string | null = null;
-
-      for (const session of sessions) {
-        const slots = generateSlots(
-          session.startTime,
-          session.endTime,
-          session.slotDurationMinutes
-        );
-        const found = slots.find((s) => s.startTime === data.startTime);
-        if (found) {
-          matchedSessionId = session.id;
-          matchedEndTime = found.endTime;
-          break;
-        }
+      if (!session || session.status !== ScheduleStatus.ACTIVE) {
+        throw new BadRequestError('Selected session is not active or does not exist.');
       }
 
-      if (!matchedSessionId || !matchedEndTime) {
+      if (isSlotInPast(session.sessionDate, session.endTime)) {
         throw new BadRequestError(
-          'Selected slot is not within an active doctor schedule session'
+          'Cannot book into a past date or a session that has already ended.'
         );
       }
 
       const appointment = await prisma.$transaction(async (tx) => {
-        // Atomic serial generation using DailyDoctorCounter upsert
-        const counterRows = await tx.$queryRaw<{ lastSerial: number }[]>(
+        // Atomic serial assignment + capacity check
+        const rows = await tx.$queryRaw<{ lastSerial: number }[]>(
           Prisma.sql`
-            INSERT INTO "DailyDoctorCounter" ("id", "doctorId", "appointmentDate", "lastSerial", "updatedAt")
-            VALUES (gen_random_uuid()::text, ${data.doctorId}, ${data.appointmentDate}, 1, NOW())
-            ON CONFLICT ("doctorId", "appointmentDate")
-            DO UPDATE SET "lastSerial" = "DailyDoctorCounter"."lastSerial" + 1, "updatedAt" = NOW()
+            UPDATE "ScheduleSession"
+            SET "lastSerial" = "lastSerial" + 1, "updatedAt" = NOW()
+            WHERE "id" = ${session.id}
+              AND "status" = 'ACTIVE'
+              AND "lastSerial" < "capacity"
             RETURNING "lastSerial"
           `
         );
 
-        const serialNumber = counterRows[0].lastSerial;
+        if (rows.length === 0) {
+          throw new ConflictError(
+            'This session is full. Please choose another session.'
+          );
+        }
+
+        const serialNumber = rows[0].lastSerial;
 
         const created = await tx.appointment.create({
           data: {
             patientId,
-            doctorId: data.doctorId,
-            scheduleSessionId: matchedSessionId!,
-            appointmentDate: data.appointmentDate,
-            startTime: data.startTime,
-            endTime: matchedEndTime!,
+            doctorId: session.doctorId,
+            scheduleSessionId: session.id,
+            appointmentDate: session.sessionDate,
+            startTime: session.startTime,
+            endTime: session.endTime,
             serialNumber,
+            visitType: data.visitType,
             status: AppointmentStatus.BOOKED,
             idempotencyKey,
             notes: data.notes?.trim() || null,
@@ -149,6 +146,9 @@ router.post(
               include: {
                 user: { select: { fullName: true } },
               },
+            },
+            scheduleSession: {
+              select: { sessionName: true, startTime: true, endTime: true },
             },
           },
         });
@@ -160,10 +160,11 @@ router.post(
             entity: 'Appointment',
             entityId: created.id,
             metadata: {
-              doctorId: data.doctorId,
-              appointmentDate: data.appointmentDate,
-              startTime: data.startTime,
+              doctorId: session.doctorId,
+              scheduleSessionId: session.id,
+              appointmentDate: session.sessionDate,
               serialNumber,
+              visitType: data.visitType,
             },
           },
         });
@@ -178,9 +179,7 @@ router.post(
         err.code === 'P2002'
       ) {
         return next(
-          new ConflictError(
-            'This slot has just been booked by another patient. Please choose another time.'
-          )
+          new ConflictError('You already have an active booking in this session.')
         );
       }
       next(err);
@@ -213,8 +212,11 @@ router.get(
               user: { select: { fullName: true } },
             },
           },
+          scheduleSession: {
+            select: { sessionName: true, startTime: true, endTime: true },
+          },
         },
-        orderBy: [{ appointmentDate: 'desc' }, { startTime: 'asc' }],
+        orderBy: [{ appointmentDate: 'desc' }, { serialNumber: 'asc' }],
       });
 
       const enriched = await Promise.all(

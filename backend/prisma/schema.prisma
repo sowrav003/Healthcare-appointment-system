@@ -66,9 +66,12 @@ model ScheduleSession {
   id                  String         @id @default(cuid())
   doctorId            String
   sessionDate         String         // YYYY-MM-DD in Asia/Dhaka
+  sessionName         String         @default("Morning") // e.g., Morning, Evening
   startTime           String         // HH:mm in Asia/Dhaka
   endTime             String         // HH:mm in Asia/Dhaka
   slotDurationMinutes Int            @default(15)
+  capacity            Int            @default(30)
+  lastSerial          Int            @default(0)
   status              ScheduleStatus @default(ACTIVE)
   cancelReason        String?
   version             Int            @default(1)
@@ -87,9 +90,10 @@ model Appointment {
   doctorId          String
   scheduleSessionId String
   appointmentDate   String            // YYYY-MM-DD in Asia/Dhaka
-  startTime         String            // HH:mm in Asia/Dhaka
-  endTime           String            // HH:mm in Asia/Dhaka
+  startTime         String            // HH:mm in Asia/Dhaka (session startTime)
+  endTime           String            // HH:mm in Asia/Dhaka (session endTime)
   serialNumber      Int
+  visitType         String            @default("New Problem")
   status            AppointmentStatus @default(BOOKED)
   idempotencyKey    String?
   notes             String?
@@ -100,7 +104,7 @@ model Appointment {
   doctor          DoctorProfile   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
   scheduleSession ScheduleSession @relation(fields: [scheduleSessionId], references: [id], onDelete: Cascade)
 
-  @@unique([doctorId, appointmentDate, serialNumber])
+  @@unique([scheduleSessionId, serialNumber])
   @@unique([patientId, idempotencyKey])
   @@index([doctorId, appointmentDate, status])
   @@index([patientId, appointmentDate])

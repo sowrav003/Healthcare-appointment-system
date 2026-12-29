@@ -149,49 +149,61 @@ async function main() {
 
   let firstDoctorTodaySessionId: string | null = null;
 
+  const sessionTemplates = [
+    { sessionName: 'Morning', startTime: '09:00', endTime: '13:00' },
+    { sessionName: 'Evening', startTime: '17:00', endTime: '21:00' },
+  ];
+
   for (const profile of doctorProfiles) {
     for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
       const sessionDate = getDhakaDateString(dayOffset);
-      const existing = await prisma.scheduleSession.findFirst({
-        where: {
-          doctorId: profile.id,
-          sessionDate,
-          startTime: '09:00',
-        },
-      });
-
-      const session =
-        existing ??
-        (await prisma.scheduleSession.create({
-          data: {
+      for (const tpl of sessionTemplates) {
+        const existing = await prisma.scheduleSession.findFirst({
+          where: {
             doctorId: profile.id,
             sessionDate,
-            startTime: '09:00',
-            endTime: '21:00',
-            slotDurationMinutes: profile.avgConsultMinutes,
-            status: 'ACTIVE',
+            startTime: tpl.startTime,
           },
-        }));
+        });
 
-      if (profile.id === doctorProfiles[0].id && sessionDate === today) {
-        firstDoctorTodaySessionId = session.id;
+        const session =
+          existing ??
+          (await prisma.scheduleSession.create({
+            data: {
+              doctorId: profile.id,
+              sessionDate,
+              sessionName: tpl.sessionName,
+              startTime: tpl.startTime,
+              endTime: tpl.endTime,
+              slotDurationMinutes: profile.avgConsultMinutes,
+              capacity: 30,
+              status: 'ACTIVE',
+            },
+          }));
+
+        if (
+          profile.id === doctorProfiles[0].id &&
+          sessionDate === today &&
+          tpl.sessionName === 'Morning'
+        ) {
+          firstDoctorTodaySessionId = session.id;
+        }
       }
     }
   }
 
-  // 6. Seed a few appointments for today for Dr. Mahmudul Hasan so queue is visible immediately
+  // 6. Seed a few appointments for today's Morning session for Dr. Mahmudul Hasan
   if (firstDoctorTodaySessionId) {
     const docId = doctorProfiles[0].id;
     const existingCount = await prisma.appointment.count({
-      where: { doctorId: docId, appointmentDate: today },
+      where: { scheduleSessionId: firstDoctorTodaySessionId },
     });
 
     if (existingCount === 0) {
       await prisma.$transaction(async (tx) => {
-        await tx.dailyDoctorCounter.upsert({
-          where: { doctorId_appointmentDate: { doctorId: docId, appointmentDate: today } },
-          update: { lastSerial: 3 },
-          create: { doctorId: docId, appointmentDate: today, lastSerial: 3 },
+        await tx.scheduleSession.update({
+          where: { id: firstDoctorTodaySessionId! },
+          data: { lastSerial: 3 },
         });
 
         await tx.appointment.createMany({
@@ -202,8 +214,10 @@ async function main() {
               scheduleSessionId: firstDoctorTodaySessionId!,
               appointmentDate: today,
               startTime: '09:00',
-              endTime: '09:15',
+              endTime: '13:00',
               serialNumber: 1,
+              visitType: 'New Problem',
+              notes: 'Chest discomfort for 2 days',
               status: AppointmentStatus.IN_CONSULTATION,
             },
             {
@@ -211,9 +225,11 @@ async function main() {
               doctorId: docId,
               scheduleSessionId: firstDoctorTodaySessionId!,
               appointmentDate: today,
-              startTime: '09:15',
-              endTime: '09:30',
+              startTime: '09:00',
+              endTime: '13:00',
               serialNumber: 2,
+              visitType: 'Report Discussion',
+              notes: 'Discuss ECG & lipid profile report',
               status: AppointmentStatus.CHECKED_IN,
             },
             {
@@ -221,9 +237,11 @@ async function main() {
               doctorId: docId,
               scheduleSessionId: firstDoctorTodaySessionId!,
               appointmentDate: today,
-              startTime: '09:30',
-              endTime: '09:45',
+              startTime: '09:00',
+              endTime: '13:00',
               serialNumber: 3,
+              visitType: 'Follow-up / Progress',
+              notes: 'Blood pressure medication follow-up',
               status: AppointmentStatus.BOOKED,
             },
           ],

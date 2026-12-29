@@ -15,6 +15,8 @@ interface QueueAppointment {
   serialNumber: number;
   startTime: string;
   endTime: string;
+  visitType: string;
+  notes?: string | null;
   status: string;
   patient: { fullName: string; phone?: string | null };
   doctor: { user: { fullName: string } };
@@ -191,8 +193,9 @@ export default function ReceptionistQueuePage() {
               <tr>
                 <th className="px-4 py-3">Serial</th>
                 <th className="px-4 py-3">Patient</th>
+                <th className="px-4 py-3">Visit Type &amp; Note</th>
                 <th className="px-4 py-3">Doctor</th>
-                <th className="px-4 py-3">Slot</th>
+                <th className="px-4 py-3">Session</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -210,6 +213,16 @@ export default function ReceptionistQueuePage() {
                     <div className="text-xs text-slate-500">
                       {appt.patient.phone || 'No phone'}
                     </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-800">
+                      {appt.visitType}
+                    </span>
+                    {appt.notes && (
+                      <div className="mt-1 max-w-xs truncate text-xs text-slate-600">
+                        {appt.notes}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-slate-700">
                     {appt.doctor.user.fullName}

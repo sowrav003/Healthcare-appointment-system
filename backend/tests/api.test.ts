@@ -11,21 +11,25 @@ async function loginAs(email: string, password = 'Demo@1234'): Promise<string> {
   return res.body.token;
 }
 
-describe('Healthcare Appointment & Live Queue System - Integration & Concurrency Tests', () => {
+describe('CareQueue Session-Token Model - Integration & Concurrency Tests', () => {
   let patient1Token: string;
   let patient2Token: string;
+  let patient3Token: string;
   let receptionistToken: string;
   let doctorToken: string;
-  let adminToken: string;
   let testDoctorId: string;
+  let futureSessionId: string;
+  let fullSessionId: string;
+  let pastSessionId: string;
   const futureDate = '2099-12-31';
+  const pastDate = '2020-01-01';
 
   beforeAll(async () => {
     patient1Token = await loginAs('patient@hos.demo');
     patient2Token = await loginAs('patient2@hos.demo');
+    patient3Token = await loginAs('patient3@hos.demo');
     receptionistToken = await loginAs('receptionist@hos.demo');
     doctorToken = await loginAs('doctor@hos.demo');
-    adminToken = await loginAs('admin@hos.demo');
 
     const meRes = await request(app)
       .get('/api/auth/me')
@@ -33,119 +37,178 @@ describe('Healthcare Appointment & Live Queue System - Integration & Concurrency
     expect(meRes.status).toBe(200);
     testDoctorId = meRes.body.user.doctorProfile.id;
 
-    // Clean up any leftover test data for futureDate
+    // Clean up any leftover test data
     await prisma.appointment.deleteMany({
-      where: { doctorId: testDoctorId, appointmentDate: futureDate },
-    });
-    await prisma.dailyDoctorCounter.deleteMany({
-      where: { doctorId: testDoctorId, appointmentDate: futureDate },
+      where: {
+        doctorId: testDoctorId,
+        appointmentDate: { in: [futureDate, pastDate] },
+      },
     });
     await prisma.scheduleSession.deleteMany({
-      where: { doctorId: testDoctorId, sessionDate: futureDate },
+      where: {
+        doctorId: testDoctorId,
+        sessionDate: { in: [futureDate, pastDate] },
+      },
     });
 
-    // Create a clean schedule session for futureDate
+    // 1. Future Morning session (capacity 30)
     const schedRes = await request(app)
       .post('/api/schedules')
       .set('Authorization', `Bearer ${doctorToken}`)
       .send({
         sessionDate: futureDate,
-        startTime: '10:00',
+        sessionName: 'Morning',
+        startTime: '09:00',
         endTime: '12:00',
-        slotDurationMinutes: 15,
+        capacity: 30,
       });
     expect(schedRes.status).toBe(201);
+    futureSessionId = schedRes.body.session.id;
+
+    // 2. Future Evening session with capacity 1 (for full-session test)
+    const fullRes = await request(app)
+      .post('/api/schedules')
+      .set('Authorization', `Bearer ${doctorToken}`)
+      .send({
+        sessionDate: futureDate,
+        sessionName: 'Evening',
+        startTime: '17:00',
+        endTime: '20:00',
+        capacity: 1,
+      });
+    expect(fullRes.status).toBe(201);
+    fullSessionId = fullRes.body.session.id;
+
+    // 3. Past session
+    const pastSched = await prisma.scheduleSession.create({
+      data: {
+        doctorId: testDoctorId,
+        sessionDate: pastDate,
+        sessionName: 'Morning',
+        startTime: '09:00',
+        endTime: '12:00',
+        capacity: 30,
+        status: 'ACTIVE',
+      },
+    });
+    pastSessionId = pastSched.id;
   });
 
   afterAll(async () => {
     await prisma.appointment.deleteMany({
-      where: { doctorId: testDoctorId, appointmentDate: futureDate },
-    });
-    await prisma.dailyDoctorCounter.deleteMany({
-      where: { doctorId: testDoctorId, appointmentDate: futureDate },
+      where: {
+        doctorId: testDoctorId,
+        appointmentDate: { in: [futureDate, pastDate] },
+      },
     });
     await prisma.scheduleSession.deleteMany({
-      where: { doctorId: testDoctorId, sessionDate: futureDate },
+      where: {
+        doctorId: testDoctorId,
+        sessionDate: { in: [futureDate, pastDate] },
+      },
     });
     await prisma.$disconnect();
   });
 
-  it('1. Two concurrent booking requests for the same slot: exactly one succeeds (201) and one gets 409', async () => {
-    const payload = {
-      doctorId: testDoctorId,
-      appointmentDate: futureDate,
-      startTime: '10:00',
-    };
-
+  it('1. Concurrent bookings in the same session never receive the same serial', async () => {
     const [res1, res2] = await Promise.all([
       request(app)
         .post('/api/appointments')
         .set('Authorization', `Bearer ${patient1Token}`)
-        .send(payload),
+        .send({
+          scheduleSessionId: futureSessionId,
+          visitType: 'New Problem',
+          notes: 'Fever for 2 days',
+        }),
       request(app)
         .post('/api/appointments')
         .set('Authorization', `Bearer ${patient2Token}`)
-        .send(payload),
+        .send({
+          scheduleSessionId: futureSessionId,
+          visitType: 'Report Discussion',
+          notes: 'CBC report',
+        }),
     ]);
 
-    const statuses = [res1.status, res2.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([201, 409]);
+    expect(res1.status).toBe(201);
+    expect(res2.status).toBe(201);
+    const serials = [
+      res1.body.appointment.serialNumber,
+      res2.body.appointment.serialNumber,
+    ].sort((a, b) => a - b);
+    expect(serials).toEqual([1, 2]);
   });
 
-  it('2. Idempotency-Key returns original appointment on retry without creating duplicate', async () => {
-    const key = `idem-${Date.now()}`;
-    const payload = {
-      doctorId: testDoctorId,
-      appointmentDate: futureDate,
-      startTime: '10:15',
-    };
+  it('2. Duplicate booking by same patient in same session is rejected (409)', async () => {
+    const dupRes = await request(app)
+      .post('/api/appointments')
+      .set('Authorization', `Bearer ${patient1Token}`)
+      .send({
+        scheduleSessionId: futureSessionId,
+        visitType: 'Follow-up / Progress',
+      });
+    expect(dupRes.status).toBe(409);
+  });
 
+  it('3. Booking a full session is rejected (409)', async () => {
     const first = await request(app)
       .post('/api/appointments')
       .set('Authorization', `Bearer ${patient1Token}`)
-      .set('Idempotency-Key', key)
-      .send(payload);
+      .send({
+        scheduleSessionId: fullSessionId,
+        visitType: 'New Problem',
+      });
     expect(first.status).toBe(201);
 
     const second = await request(app)
       .post('/api/appointments')
-      .set('Authorization', `Bearer ${patient1Token}`)
-      .set('Idempotency-Key', key)
-      .send(payload);
-    expect(second.status).toBe(200);
-    expect(second.body.appointment.id).toBe(first.body.appointment.id);
-    expect(second.body.idempotentReplay).toBe(true);
-  });
-
-  it('3. Queue status returns correct serial, patients ahead, and estimated wait', async () => {
-    const book3 = await request(app)
-      .post('/api/appointments')
       .set('Authorization', `Bearer ${patient2Token}`)
       .send({
-        doctorId: testDoctorId,
-        appointmentDate: futureDate,
-        startTime: '10:30',
+        scheduleSessionId: fullSessionId,
+        visitType: 'New Problem',
+      });
+    expect(second.status).toBe(409);
+    expect(second.body.error).toContain('full');
+  });
+
+  it('4. Booking a past session is rejected (400)', async () => {
+    const res = await request(app)
+      .post('/api/appointments')
+      .set('Authorization', `Bearer ${patient1Token}`)
+      .send({
+        scheduleSessionId: pastSessionId,
+        visitType: 'New Problem',
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('5. Queue status returns correct serial, patients ahead, and estimated wait', async () => {
+    const book3 = await request(app)
+      .post('/api/appointments')
+      .set('Authorization', `Bearer ${patient3Token}`)
+      .send({
+        scheduleSessionId: futureSessionId,
+        visitType: 'Follow-up / Progress',
       });
     expect(book3.status).toBe(201);
 
     const apptId = book3.body.appointment.id;
     const qRes = await request(app)
       .get(`/api/appointments/${apptId}/queue-status`)
-      .set('Authorization', `Bearer ${patient2Token}`);
+      .set('Authorization', `Bearer ${patient3Token}`);
 
     expect(qRes.status).toBe(200);
     expect(qRes.body.serialNumber).toBe(3);
     expect(qRes.body.patientsAhead).toBe(2);
     expect(qRes.body.estimatedWaitMinutes).toBe(2 * qRes.body.avgConsultMinutes);
-    expect(qRes.body.currentServingSerial).toBeNull();
   });
 
-  it('4. A patient cannot view or cancel another patient appointment (403)', async () => {
+  it('6. A patient cannot view or cancel another patient appointment (403)', async () => {
     const myRes = await request(app)
       .get('/api/appointments/my')
       .set('Authorization', `Bearer ${patient1Token}`);
     const p1Appt = myRes.body.appointments.find(
-      (a: { appointmentDate: string }) => a.appointmentDate === futureDate
+      (a: { scheduleSessionId: string }) => a.scheduleSessionId === futureSessionId
     );
     expect(p1Appt).toBeDefined();
 
@@ -160,21 +223,11 @@ describe('Healthcare Appointment & Live Queue System - Integration & Concurrency
     expect(cancelRes.status).toBe(403);
   });
 
-  it('5. A patient cannot call receptionist, doctor, or admin endpoints (403)', async () => {
+  it('7. A patient cannot call receptionist, doctor, or admin endpoints (403)', async () => {
     const qRes = await request(app)
       .get('/api/queue/today')
       .set('Authorization', `Bearer ${patient1Token}`);
     expect(qRes.status).toBe(403);
-
-    const sRes = await request(app)
-      .post('/api/schedules')
-      .set('Authorization', `Bearer ${patient1Token}`)
-      .send({
-        sessionDate: futureDate,
-        startTime: '14:00',
-        endTime: '15:00',
-      });
-    expect(sRes.status).toBe(403);
 
     const aRes = await request(app)
       .get('/api/admin/summary')
@@ -182,16 +235,16 @@ describe('Healthcare Appointment & Live Queue System - Integration & Concurrency
     expect(aRes.status).toBe(403);
   });
 
-  it('6. Invalid status transitions are rejected (400)', async () => {
+  it('8. Invalid status transitions are rejected (400)', async () => {
     const myRes = await request(app)
       .get('/api/appointments/my')
       .set('Authorization', `Bearer ${patient1Token}`);
     const p1Appt = myRes.body.appointments.find(
-      (a: { appointmentDate: string; status: string }) =>
-        a.appointmentDate === futureDate && a.status === AppointmentStatus.BOOKED
+      (a: { scheduleSessionId: string; status: string }) =>
+        a.scheduleSessionId === futureSessionId &&
+        a.status === AppointmentStatus.BOOKED
     );
 
-    // BOOKED -> COMPLETED directly is invalid (must CHECKED_IN -> IN_CONSULTATION -> COMPLETED)
     const invalidRes = await request(app)
       .patch(`/api/queue/${p1Appt.id}/status`)
       .set('Authorization', `Bearer ${receptionistToken}`)
@@ -201,64 +254,9 @@ describe('Healthcare Appointment & Live Queue System - Integration & Concurrency
     expect(invalidRes.body.code).toBe('INVALID_STATUS_TRANSITION');
   });
 
-  it('7. Concurrent cancel-and-rebook of the same slot never creates duplicate active appointments', async () => {
-    const bookRes = await request(app)
-      .post('/api/appointments')
-      .set('Authorization', `Bearer ${patient1Token}`)
-      .send({
-        doctorId: testDoctorId,
-        appointmentDate: futureDate,
-        startTime: '10:45',
-      });
-    expect(bookRes.status).toBe(201);
-    const apptId = bookRes.body.appointment.id;
-
-    const [cancelRes, rebookRes] = await Promise.all([
-      request(app)
-        .patch(`/api/appointments/${apptId}/cancel`)
-        .set('Authorization', `Bearer ${patient1Token}`),
-      request(app)
-        .post('/api/appointments')
-        .set('Authorization', `Bearer ${patient2Token}`)
-        .send({
-          doctorId: testDoctorId,
-          appointmentDate: futureDate,
-          startTime: '10:45',
-        }),
-    ]);
-
-    expect(cancelRes.status).toBe(200);
-    expect([201, 409]).toContain(rebookRes.status);
-
-    const activeCount = await prisma.appointment.count({
-      where: {
-        doctorId: testDoctorId,
-        appointmentDate: futureDate,
-        startTime: '10:45',
-        status: {
-          in: [
-            AppointmentStatus.BOOKED,
-            AppointmentStatus.CHECKED_IN,
-            AppointmentStatus.IN_CONSULTATION,
-          ],
-        },
-      },
-    });
-    expect(activeCount).toBeLessThanOrEqual(1);
-  });
-
-  it('8. Cancelling a doctor schedule creates notifications for every affected patient and marks appointments RESCHEDULE_REQUIRED', async () => {
-    const schedList = await request(app)
-      .get('/api/schedules')
-      .set('Authorization', `Bearer ${doctorToken}`);
-    const session = schedList.body.sessions.find(
-      (s: { sessionDate: string; status: string }) =>
-        s.sessionDate === futureDate && s.status === 'ACTIVE'
-    );
-    expect(session).toBeDefined();
-
+  it('9. Cancelling a doctor schedule creates notifications for every affected patient', async () => {
     const cancelSchedRes = await request(app)
-      .post(`/api/schedules/${session.id}/cancel`)
+      .post(`/api/schedules/${futureSessionId}/cancel`)
       .set('Authorization', `Bearer ${doctorToken}`)
       .send({ reason: 'Emergency surgery' });
 

@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { AppointmentStatus, ScheduleStatus } from '@prisma/client';
+import { ScheduleStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { generateSlots, getDhakaToday, isSlotInPast } from '../utils/date';
+import { getDhakaToday, isSlotInPast } from '../utils/date';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 
 const router = Router();
@@ -85,43 +85,23 @@ router.get('/:id/availability', async (req: Request, res: Response, next: NextFu
       orderBy: { startTime: 'asc' },
     });
 
-    const activeAppointments = await prisma.appointment.findMany({
-      where: {
-        doctorId,
-        appointmentDate: date,
-        status: {
-          in: [
-            AppointmentStatus.BOOKED,
-            AppointmentStatus.CHECKED_IN,
-            AppointmentStatus.IN_CONSULTATION,
-          ],
-        },
-      },
-      select: { startTime: true },
+    const enrichedSessions = sessions.map((session) => {
+      const remainingSpots = Math.max(0, session.capacity - session.lastSerial);
+      const isFull = session.lastSerial >= session.capacity;
+      const isEnded = isSlotInPast(date, session.endTime);
+      return {
+        ...session,
+        remainingSpots,
+        isFull,
+        isEnded,
+        isBookable: !isFull && !isEnded,
+      };
     });
-
-    const bookedStartTimes = new Set(activeAppointments.map((a) => a.startTime));
-
-    const slots = sessions.flatMap((session) =>
-      generateSlots(session.startTime, session.endTime, session.slotDurationMinutes).map(
-        (slot) => {
-          const isPast = isSlotInPast(date, slot.startTime);
-          return {
-            scheduleSessionId: session.id,
-            startTime: slot.startTime,
-            endTime: slot.endTime,
-            isPast,
-            isAvailable: !bookedStartTimes.has(slot.startTime) && !isPast,
-          };
-        }
-      )
-    );
 
     res.json({
       doctor,
       date,
-      sessions,
-      slots,
+      sessions: enrichedSessions,
     });
   } catch (err) {
     next(err);
